@@ -1,12 +1,17 @@
-import { Component, EventEmitter, Input, Output, ViewChild } from '@angular/core';
-import { MatTable, MatTableDataSource } from '@angular/material/table';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  input,
+  signal,
+  effect,
+  ViewChild,
+  AfterViewInit,
+} from '@angular/core';
+// import { MatTable, MatTableDataSource } from '@angular/material/table';
 import { MatPaginator } from '@angular/material/paginator';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSort } from '@angular/material/sort';
 import { Router } from '@angular/router';
-
-import { SubSink } from 'subsink';
-import { Observable, tap } from 'rxjs';
 
 import { Budget, BudgetRecord } from '@app/model/finance/planning/budgets';
 
@@ -18,44 +23,52 @@ import { ChildBudgetsModalComponent } from '../../modals/child-budgets-modal/chi
   selector: 'app-budget-table',
   templateUrl: './budget-table.component.html',
   styleUrls: ['./budget-table.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  standalone: false,
 })
+export class BudgetTableComponent implements AfterViewInit {
+  /** Signal-based input replacing @Input() Observable */
+  budgetsData = input<{ overview: BudgetRecord[]; budgets: Budget[] }>({
+    overview: [],
+    budgets: [],
+  });
 
-export class BudgetTableComponent {
+  /** Optional input for controlling promote button */
+  canPromote = input(false);
 
-  private _sbS = new SubSink();
+  /** Local state for managing paginator and data source */
+  dataSource = new MatTableDataSource<Budget>();
 
-  @Input() budgets$: Observable<{overview: BudgetRecord[], budgets: any[]}>;
-  @Input() canPromote = false;
+  displayedColumns: string[] = [
+    'name',
+    'status',
+    'startYear',
+    'duration',
+    'actions',
+  ];
 
-  @Output() doPromote: EventEmitter<void> = new EventEmitter();
+  @ViewChild(MatPaginator) paginator!: MatPaginator;
+  @ViewChild('sort', { static: true }) sort!: MatSort;
 
-  dataSource = new MatTableDataSource();
+  overviewBudgets = signal<BudgetRecord[]>([]);
 
-  displayedColumns: string[] = ['name', 'status', 'startYear', 'duration', 'actions'];
-
-  @ViewChild(MatPaginator) paginator: MatPaginator;
-  @ViewChild('sort', { static: true }) sort: MatSort;
-
-  overviewBudgets: BudgetRecord[] = [];
-
-  constructor(private _router$$: Router,
-              private _dialog: MatDialog,
-  ) { }
-
-  ngOnInit(): void {
-    this._sbS.sink = this.budgets$.pipe(tap((o) => {
-      this.overviewBudgets = o.overview;
-      this.dataSource.data = o.budgets;
-    })).subscribe();
+  constructor(private _router$$: Router, private _dialog: MatDialog) {
+    // Effect to sync data from input signal to data source
+    effect(() => {
+      const data = this.budgetsData();
+      if (data && data.budgets) {
+        this.overviewBudgets.set(data.overview);
+        this.dataSource.data = data.budgets;
+      }
+    });
   }
 
-  /** 
- * Checks whether the user has access to a certain feature.
- * 
- * @TODO @IanOdhiambo9 - Please put proper access control architecture in place. 
- */
-  access(requested:any) 
-  {  
+  /**
+   * Checks whether the user has access to a certain feature.
+   *
+   * @TODO @IanOdhiambo9 - Please put proper access control architecture in place.
+   */
+  access(requested: 'view' | 'clone' | 'edit'): boolean {
     switch (requested) {
       case 'view':
       case 'clone':
@@ -63,7 +76,6 @@ export class BudgetTableComponent {
       case 'edit':
         return true; // (budget.access.owner || budget.access.edit) && budget.status !== BudgetStatus.InUse && budget.status !== BudgetStatus.InUse;
     }
-    return false;
   }
 
   ngAfterViewInit(): void {
@@ -80,18 +92,12 @@ export class BudgetTableComponent {
     }
   }
 
-  promote() {
-    if (this.canPromote)
-      this.doPromote.emit();
-  }
-
   /** Open share screen to configure budget access. */
-  openShareBudgetDialog(parent: Budget | false): void 
-  {
+  openShareBudgetDialog(parent: Budget | false): void {
     this._dialog.open(ShareBudgetModalComponent, {
       panelClass: 'no-pad-dialog',
       width: '600px',
-      data: parent != null ? parent : false
+      data: parent != null ? parent : false,
     });
   }
 
@@ -100,27 +106,31 @@ export class BudgetTableComponent {
     this._dialog.open(CreateBudgetModalComponent, {
       height: 'fit-content',
       width: '600px',
-      data: parent != null ? parent : false
+      data: parent != null ? parent : false,
     });
   }
 
-  openChildBudgetDialog(parent : Budget): void 
-  { 
-    let children: any = this.overviewBudgets.find((budget) => budget.budget.id === parent.id)!?.children;
-    children = children?.map((child) => child.budget)
+  openChildBudgetDialog(parent: Budget): void {
+    const budgetRecord = this.overviewBudgets().find(
+      (budget) => budget.budget.id === parent.id
+    );
+    const children = budgetRecord?.children?.map((child) => child.budget) ?? [];
+
     this._dialog.open(ChildBudgetsModalComponent, {
       height: 'fit-content',
       minWidth: '600px',
-      data: {parent: parent, budgets: children}
+      data: { parent: parent, budgets: children },
     });
   }
 
   goToDetail(budgetId: string, action: string) {
-    this._router$$.navigate(['budgets', budgetId, action]).then(() => this._dialog.closeAll());
+    this._router$$
+      .navigate(['budgets', budgetId, action])
+      .then(() => this._dialog.closeAll());
   }
 
-  deleteBudget(budget: Budget) {
-
+  deleteBudget(_budget: Budget): void {
+    // TODO: Implement budget deletion logic
   }
 
   translateStatus(status: number) {
